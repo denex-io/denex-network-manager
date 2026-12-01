@@ -239,6 +239,28 @@ export interface PublishOptions {
   gitInfo: boolean;
   /** Docker-style auth config for the registry; dpm defaults to Docker's. */
   auth?: string;
+  /** sha256 of each platform's binary, by platform dir, recorded as annotations. */
+  binaries?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Annotation prefix recording each platform binary's sha256. The layer digests cannot show whether
+ * a published version holds the same binaries: dpm 1.0.22 tars `bin/` with file times in it
+ * (oras-go's file store without TarReproducible), so the same binary gives a new digest each time.
+ */
+const BINARY_DIGEST = 'io.denex.dnm.sha256.';
+
+/**
+ * The platform dirs whose binary digest in a published index's `annotations` is missing or differs
+ * from `binaries`. Empty means the published version holds exactly these binaries.
+ */
+export function changedBinaries(
+  annotations: Readonly<Record<string, string>> | undefined,
+  binaries: Readonly<Record<string, string>>,
+): string[] {
+  return PLATFORMS.map((p) => p.dir).filter((dir) =>
+    annotations?.[`${BINARY_DIGEST}${dir}`] !== binaries[dir]
+  );
 }
 
 function noComma(value: string, what: string): string {
@@ -265,6 +287,10 @@ export function buildPublishArgs(opts: PublishOptions): string[] {
   for (const p of PLATFORMS) args.push('-p', `${p.dpm}=${root}/${p.dir}`);
   for (const [key, value] of Object.entries(ANNOTATIONS)) {
     args.push('-a', `${key}=${noComma(value, 'annotation')}`);
+  }
+  for (const p of PLATFORMS) {
+    const sha = opts.binaries?.[p.dir];
+    if (sha) args.push('-a', `${BINARY_DIGEST}${p.dir}=${sha}`);
   }
   if (opts.gitInfo) args.push('--include-git-info');
   if (opts.auth) args.push('--auth', noComma(opts.auth, 'auth file'));
@@ -348,8 +374,11 @@ async function extractBinary(archive: string, binaryName: string, dest: string):
  * Lays out one directory per platform under `out`, each holding component.yaml, LICENSE, NOTICE
  * and bin/dnm (bin/dnm.exe on Windows), from the release archives in `dist`. Checks every archive
  * against SHA256SUMS first, and that the binary for this machine's platform reports `version`.
+ * Returns each binary's sha256, by platform dir.
  */
-export async function assemble(opts: AssembleOptions): Promise<{ out: string }> {
+export async function assemble(
+  opts: AssembleOptions,
+): Promise<{ out: string; binaries: Record<string, string> }> {
   const log = opts.log ?? (() => {});
   releaseVersion(opts.version);
   const outExisted = await exists(opts.out);
@@ -371,6 +400,7 @@ export async function assemble(opts: AssembleOptions): Promise<{ out: string }> 
   }
 
   const template = await readTemplate();
+  const binaries: Record<string, string> = {};
   await Deno.mkdir(opts.out, { recursive: true });
   try {
     for (const p of PLATFORMS) {
@@ -378,6 +408,7 @@ export async function assemble(opts: AssembleOptions): Promise<{ out: string }> 
       await Deno.mkdir(`${dir}/bin`, { recursive: true });
       const binaryName = p.binary.slice('bin/'.length);
       await extractBinary(`${opts.dist}/${p.archive}`, binaryName, `${dir}/${p.binary}`);
+      binaries[p.dir] = await sha256Hex(`${dir}/${p.binary}`);
       await Deno.writeTextFile(`${dir}/component.yaml`, renderManifest(template, p.binary));
       await Deno.copyFile(new URL('LICENSE', ROOT), `${dir}/LICENSE`);
       await Deno.copyFile(new URL('NOTICE', ROOT), `${dir}/NOTICE`);
@@ -406,7 +437,7 @@ export async function assemble(opts: AssembleOptions): Promise<{ out: string }> 
     }
     throw e;
   }
-  return { out: opts.out };
+  return { out: opts.out, binaries };
 }
 
 // ── Publish ──────────────────────────────────────────────────────────────────
@@ -450,12 +481,18 @@ async function publish(opts: PublishCommandOptions): Promise<void> {
   const componentDir = opts.out ?? `${scratch}/component`;
   try {
     // Validate the arguments before spending time on the archives.
-    const args = buildPublishArgs({ ...opts, componentDir });
+    buildPublishArgs({ ...opts, componentDir });
     const version = await dpmVersion();
     checkDpmVersion(version);
     console.log(`dpm ${version}`);
 
-    await assemble({ dist: opts.dist, out: componentDir, version: opts.version, log: console.log });
+    const { binaries } = await assemble({
+      dist: opts.dist,
+      out: componentDir,
+      version: opts.version,
+      log: console.log,
+    });
+    const args = buildPublishArgs({ ...opts, componentDir, binaries });
 
     console.log(`dpm ${args.join(' ')}`);
     // From the repository root, so --include-git-info reads this checkout's git state. stdout is
@@ -475,13 +512,22 @@ async function publish(opts: PublishCommandOptions): Promise<void> {
       case 'dry-run':
         console.log(`dry run passed for ${ref}; nothing was pushed`);
         break;
-      case 'already-published':
-        console.warn(
-          `${ref} was already published, so dpm pushed no new content; it still set any extra ` +
-            'tags to the existing version. A published version cannot be replaced: to change it, ' +
-            'publish a new version.',
+      case 'already-published': {
+        // dpm keeps what is there. That is right for a re-run, and wrong if the version's tag was
+        // moved to new binaries: npm and the GitHub release would ship them, and this would not.
+        const index = await fetchIndex(ref, { insecure: opts.insecure });
+        const changed = changedBinaries(index.annotations, binaries);
+        if (changed.length > 0) {
+          throw new Error(
+            `v${opts.version} on ${ref} has different binaries than this release; publish a new ` +
+              `version. (Binary digests that differ or are missing: ${changed.join(', ')}.)`,
+          );
+        }
+        console.log(
+          `${ref} was already published with these same binaries; dpm pushed nothing new.`,
         );
         break;
+      }
       case 'pushed':
         console.log(`published ${ref}`);
     }
@@ -560,14 +606,11 @@ interface OciIndex {
   manifests?: Array<{ platform?: { os?: string; architecture?: string } }>;
 }
 
-/**
- * Fetches the component's OCI index the way an anonymous `dpm install` does, with no credentials,
- * and checks that it lists every platform and carries the version annotation dpm installs by.
- */
-export async function verifyPublic(
+/** Fetches a component's OCI index the way an anonymous `dpm install` does: with no credentials. */
+async function fetchIndex(
   ref: string,
-  opts: VerifyOptions = {},
-): Promise<{ version: string; platforms: string[] }> {
+  opts: { insecure?: boolean; fetch?: FetchFn } = {},
+): Promise<OciIndex> {
   const f: FetchFn = opts.fetch ?? fetch;
   const { registry, repository, tag } = parseRef(ref);
   const url = `${opts.insecure ? 'http' : 'https'}://${registry}/v2/${repository}/manifests/${tag}`;
@@ -593,6 +636,18 @@ export async function verifyPublic(
   if (index.mediaType !== accept) {
     throw new Error(`${ref} is not an OCI image index (mediaType ${index.mediaType})`);
   }
+  return index;
+}
+
+/**
+ * Fetches the component's OCI index with no credentials, and checks that it lists every platform
+ * and carries the version annotation dpm installs by.
+ */
+export async function verifyPublic(
+  ref: string,
+  opts: VerifyOptions = {},
+): Promise<{ version: string; platforms: string[] }> {
+  const index = await fetchIndex(ref, opts);
   const platforms = (index.manifests ?? []).map((m) =>
     `${m.platform?.os}/${m.platform?.architecture}`
   );

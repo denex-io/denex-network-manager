@@ -7,6 +7,7 @@ import {
   assemble,
   BINARY_PATH_TOKEN,
   buildPublishArgs,
+  changedBinaries,
   checkDpmVersion,
   COMPONENT_COMMAND,
   DPM_BUILTIN_COMMANDS,
@@ -236,6 +237,28 @@ Deno.test('dpm publish outcome - tells an existing version apart from a push', (
   assertEquals(publishOutcome('Skipping push due to --dry-run', true), 'dry-run');
 });
 
+const SHAS = Object.fromEntries(PLATFORMS.map((p, i) => [p.dir, String(i).repeat(64)]));
+
+Deno.test('dpm publish args - record each platform binary sha256 as an annotation', () => {
+  const args = buildPublishArgs({ ...BASE, binaries: SHAS });
+  for (const p of PLATFORMS) {
+    assert(args.includes(`io.denex.dnm.sha256.${p.dir}=${SHAS[p.dir]}`), `no digest for ${p.dir}`);
+  }
+});
+
+Deno.test('dpm changed binaries - compares the published digests with this release', () => {
+  const published = Object.fromEntries(
+    PLATFORMS.map((p) => [`io.denex.dnm.sha256.${p.dir}`, SHAS[p.dir]]),
+  );
+  assertEquals(changedBinaries(published, SHAS), []);
+  // A re-tagged release: one platform's binary was rebuilt.
+  const retagged = { ...published, 'io.denex.dnm.sha256.linux-arm64': 'f'.repeat(64) };
+  assertEquals(changedBinaries(retagged, SHAS), ['linux-arm64']);
+  // Published without digests: nothing shows the binaries are the same.
+  assertEquals(changedBinaries({}, SHAS), PLATFORMS.map((p) => p.dir));
+  assertEquals(changedBinaries(undefined, SHAS), PLATFORMS.map((p) => p.dir));
+});
+
 // ── dpm version ──────────────────────────────────────────────────────────────
 
 Deno.test('dpm version - parses `dpm --version` and requires 1.0.14 or later', () => {
@@ -300,6 +323,9 @@ Deno.test('dpm assemble - lays out one directory per platform from the release a
   const out = freshOut(tmp.path);
   const result = await assemble({ dist, out, version: '1.2.3' });
   assertEquals(result.out, out);
+  for (const p of PLATFORMS) {
+    assertEquals(result.binaries[p.dir], await sha256Hex(`${out}/${p.dir}/${p.binary}`));
+  }
 
   const license = await Deno.readTextFile(new URL('LICENSE', ROOT));
   const notice = await Deno.readTextFile(new URL('NOTICE', ROOT));

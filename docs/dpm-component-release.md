@@ -75,8 +75,14 @@ The packaging itself is `scripts/dpm_component.ts` (`deno task dpm:component --h
 - `dpm-component-public` runs after every publish and fails the release if the package stops being
   anonymously pullable or is missing a platform.
 - dpm will not replace a version that is already published: it skips the push, exits 0, and still
-  moves `latest`. The script says so in that case. Re-running `dpm-component` is therefore harmless,
-  and a wrong build can only be fixed with a new version.
+  moves `latest`. The script then compares the published version's binaries with this release's,
+  using the sha256 of each platform's binary that it records as `io.denex.dnm.sha256.<os>-<arch>`
+  annotations when it publishes. Re-running `dpm-component` for the same release passes. A release
+  whose tag was moved to new binaries fails with "v<version> on <ref> has different binaries than
+  this release; publish a new version": npm and the GitHub release would ship the new build while
+  the component kept the old one. Fix that with a new version, not by moving the tag. Layer digests
+  cannot show this, because dpm's tarball of `bin/` includes file times and differs on every
+  publish.
 - dpm in CI is pinned by version and sha256 (`DPM_VERSION`, `DPM_LINUX_SHA256` in `publish.yml`).
   Bump both together, from the release's `dpm-<version>-checksums.txt`.
 
