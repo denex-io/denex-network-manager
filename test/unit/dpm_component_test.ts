@@ -261,10 +261,18 @@ async function sha256Hex(path: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** A temporary directory, removed with everything in it when its `await using` scope ends. */
+async function scratch(): Promise<{ path: string } & AsyncDisposable> {
+  const path = await Deno.makeTempDir({ prefix: 'dpm-test-' });
+  return { path, [Symbol.asyncDispose]: () => Deno.remove(path, { recursive: true }) };
+}
+
 /** A dist dir shaped like publish.yml's release assets, holding stub binaries that print a version. */
-async function fakeDist(version: string): Promise<string> {
-  const dist = await Deno.makeTempDir({ prefix: 'dpm-test-dist-' });
-  const stage = await Deno.makeTempDir({ prefix: 'dpm-test-stage-' });
+async function fakeDist(root: string, version: string): Promise<string> {
+  const dist = `${root}/dist-${crypto.randomUUID()}`;
+  const stage = `${root}/stage-${crypto.randomUUID()}`;
+  await Deno.mkdir(dist);
+  await Deno.mkdir(stage);
   for (const p of PLATFORMS) {
     const exe = p.binary.endsWith('.exe') ? 'dnm.exe' : 'dnm';
     const bin = `${stage}/${exe}`;
@@ -281,14 +289,15 @@ async function fakeDist(version: string): Promise<string> {
   return dist;
 }
 
-async function freshOut(): Promise<string> {
-  const parent = await Deno.makeTempDir({ prefix: 'dpm-test-out-' });
-  return `${parent}/component`;
+/** A path under `root` that does not exist yet. */
+function freshOut(root: string): string {
+  return `${root}/out-${crypto.randomUUID()}`;
 }
 
 Deno.test('dpm assemble - lays out one directory per platform from the release archives', async () => {
-  const dist = await fakeDist('1.2.3');
-  const out = await freshOut();
+  await using tmp = await scratch();
+  const dist = await fakeDist(tmp.path, '1.2.3');
+  const out = freshOut(tmp.path);
   const result = await assemble({ dist, out, version: '1.2.3' });
   assertEquals(result.out, out);
 
@@ -309,43 +318,47 @@ Deno.test('dpm assemble - lays out one directory per platform from the release a
 });
 
 Deno.test('dpm assemble - refuses a dist with a missing archive or a bad checksum', async () => {
-  const dist = await fakeDist('1.2.3');
+  await using tmp = await scratch();
+  const dist = await fakeDist(tmp.path, '1.2.3');
   await Deno.writeFile(`${dist}/dnm-linux-arm64.tar.gz`, new Uint8Array([1]), { append: true });
   await assertRejects(
-    () => assemble({ dist, out: `${dist}-out`, version: '1.2.3' }),
+    () => assemble({ dist, out: freshOut(tmp.path), version: '1.2.3' }),
     Error,
     'dnm-linux-arm64.tar.gz',
   );
 
-  const dist2 = await fakeDist('1.2.3');
+  const dist2 = await fakeDist(tmp.path, '1.2.3');
   await Deno.remove(`${dist2}/dnm-win-x64.zip`);
   await assertRejects(
-    async () => assemble({ dist: dist2, out: await freshOut(), version: '1.2.3' }),
+    () => assemble({ dist: dist2, out: freshOut(tmp.path), version: '1.2.3' }),
     Error,
     'dnm-win-x64.zip',
   );
 
-  const dist3 = await fakeDist('1.2.3');
+  const dist3 = await fakeDist(tmp.path, '1.2.3');
   await Deno.remove(`${dist3}/SHA256SUMS`);
   await assertRejects(
-    async () => assemble({ dist: dist3, out: await freshOut(), version: '1.2.3' }),
+    () => assemble({ dist: dist3, out: freshOut(tmp.path), version: '1.2.3' }),
     Error,
     'SHA256SUMS',
   );
 });
 
 Deno.test('dpm assemble - refuses binaries that report a different version', async () => {
-  const dist = await fakeDist('0.0.9');
+  await using tmp = await scratch();
+  const dist = await fakeDist(tmp.path, '0.0.9');
   await assertRejects(
-    async () => assemble({ dist, out: await freshOut(), version: '1.2.3' }),
+    () => assemble({ dist, out: freshOut(tmp.path), version: '1.2.3' }),
     Error,
     'dnm 0.0.9',
   );
 });
 
 Deno.test('dpm assemble - refuses to write into a non-empty directory', async () => {
-  const dist = await fakeDist('1.2.3');
-  const out = await Deno.makeTempDir();
+  await using tmp = await scratch();
+  const dist = await fakeDist(tmp.path, '1.2.3');
+  const out = `${tmp.path}/occupied`;
+  await Deno.mkdir(out);
   await Deno.writeTextFile(`${out}/keep.txt`, 'mine');
   await assertRejects(() => assemble({ dist, out, version: '1.2.3' }), Error, 'not empty');
   assertEquals(await Deno.readTextFile(`${out}/keep.txt`), 'mine');
@@ -499,8 +512,9 @@ Deno.test({
   name: 'dpm publish --dry-run - dpm validates every assembled platform (needs dpm on PATH)',
   ignore: !dpmOnPath(),
   fn: async () => {
-    const dist = await fakeDist('1.2.3');
-    const { out } = await assemble({ dist, out: await freshOut(), version: '1.2.3' });
+    await using tmp = await scratch();
+    const dist = await fakeDist(tmp.path, '1.2.3');
+    const { out } = await assemble({ dist, out: freshOut(tmp.path), version: '1.2.3' });
     const args = buildPublishArgs({
       ...BASE,
       registry: 'localhost:5999',
