@@ -41,21 +41,30 @@ The packaging itself is `scripts/dpm_component.ts` (`deno task dpm:component --h
    "Manage Actions access" with the Write role.
 6. Re-run only the failed `Check dpm Component Is Public` job. It publishes nothing; it repeats the
    anonymous pull and should now pass.
-7. Check it the way a user meets it, on a machine where your own ghcr login cannot leak in. dpm
-   reads Docker's credentials by default, and Docker Desktop's credential store usually holds a
-   ghcr.io login, which would make a private package look public. Point dpm at an empty credentials
-   file instead:
+7. Install it the way an outside user does: with no credentials at all. dpm sends Docker's
+   credentials by default, and a machine logged in to ghcr.io (Docker Desktop's credential store
+   usually is) can read private packages, so a plain `dpm add component` there passes while every
+   outside user's fails. Setting `DPM_REGISTRY_AUTH` alone is not enough: on dpm 1.0.22,
+   `dpm add component` reads Docker's credentials for its first request even when it is set. So
+   point `DPM_REGISTRY_AUTH` at a file containing `{}` and `DOCKER_CONFIG` at an empty directory, or
+   use a machine that has never logged in to ghcr.io. Run this in a new shell, since it exports
+   both:
 
    ```bash
    cd "$(mktemp -d)"
    echo '{}' > empty-auth.json
+   mkdir docker-config
    printf 'name: dnm-dpm-check\nversion: 0.1.0\nsource: .\ndependencies: []\n' > daml.yaml
-   export DPM_REGISTRY_AUTH="$PWD/empty-auth.json" DPM_HOME="$PWD/dpm-home"
+   export DPM_REGISTRY_AUTH="$PWD/empty-auth.json" DOCKER_CONFIG="$PWD/docker-config" DPM_HOME="$PWD/dpm-home"
    dpm add component oci://ghcr.io/denex-io/denex-network-manager:latest
    dpm netman --version
    ```
 
-   The last command prints `dnm <version>`. The same check without dpm:
+   The last command prints `dnm <version>`. While the package is still private, `dpm add component`
+   fails instead, with `response status code 401` from `https://ghcr.io/token`. Checked on dpm
+   1.0.22 against a private ghcr package: with both variables set it fails this way, and with only
+   `DPM_REGISTRY_AUTH` set `dpm add component` read the package with the machine's login. The same
+   check without dpm, which never sends credentials:
 
    ```bash
    deno task dpm:component verify-public ghcr.io/denex-io/denex-network-manager:<version>
@@ -85,4 +94,5 @@ The packaging itself is `scripts/dpm_component.ts` (`deno task dpm:component --h
   endpoint changes visibility.
 - dpm 1.0.22 (`github.com/digital-asset/dpm`, tag `1.0.22`): `pkg/publish/publish.go` skips an
   existing index; `pkg/assistantconfig/assistantremote/remote.go` falls back to Docker's credentials
-  when `DPM_REGISTRY_AUTH` is unset.
+  when `DPM_REGISTRY_AUTH` is unset; `cmd/dpm/cmd/add/component/component.go` passes no auth path
+  for its first manifest request, so that request always uses Docker's credentials.
