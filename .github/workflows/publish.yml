@@ -413,3 +413,94 @@ jobs:
         # Authenticates through OIDC (trusted publishing); no token secret is used. With no --tag,
         # npm adds the `latest` dist-tag.
         run: npm publish --access public
+
+  # The same release archives as a dpm component (`dpm netman`), after the GitHub release and npm
+  # succeed. The packaging logic is scripts/dpm_component.ts, which runs the same way locally; this
+  # job only installs dpm and logs in. See docs/dpm-component-release.md.
+  dpm-component:
+    name: Publish dpm Component
+    runs-on: ubuntu-latest
+    needs: [prepare, publish]
+    permissions:
+      contents: read
+      # Push to ghcr.io/denex-io. A package first pushed this way is linked to this repository.
+      packages: write
+    env:
+      # dpm the component is verified against. Bump deliberately, with the sha256 of the tarball
+      # from https://github.com/digital-asset/dpm/releases (dpm-<version>-checksums.txt).
+      DPM_VERSION: 1.0.22
+      DPM_LINUX_SHA256: ebfdb2072e62e4b094f4cc1f9b221a5a6fd536644d88799da8e13bf936e088ff
+    steps:
+      # @v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+
+      # @v2.0.5
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        name: Setup Deno
+        with:
+          deno-version: v2.9.3
+
+      # @v4.1.7
+      - uses: actions/download-artifact@65a9edc5881444af0b9093a5e628f2fe47ea3b2e
+        name: Download release assets (archives and SHA256SUMS)
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Install dpm (sha256-verified)
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/dpm-$DPM_VERSION-linux-amd64.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/digital-asset/dpm/releases/download/$DPM_VERSION/dpm-$DPM_VERSION-linux-amd64.tar.gz"
+          echo "$DPM_LINUX_SHA256  $tarball" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/dpm-bin"
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/dpm-bin" dpm
+          echo "$RUNNER_TEMP/dpm-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/dpm-bin/dpm" --version
+
+      # dpm reads registry credentials from Docker's config.json.
+      - name: Log in to ghcr.io
+        if: needs.prepare.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish the dpm component
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          dry_run=()
+          [ "$DRY_RUN" = 'true' ] && dry_run=(--dry-run)
+          deno task dpm:component publish --dist dist --version "$VERSION" \
+            --registry ghcr.io/denex-io --name denex-network-manager --git-info \
+            ${dry_run[@]+"${dry_run[@]}"}
+
+  # A new ghcr package is private, and nothing short of an org owner's click in its settings makes it
+  # public: there is no API for it. Until then every user's `dpm install` fails to pull it, so the
+  # release fails here instead of looking done. After the first release, make the package public
+  # (docs/dpm-component-release.md) and re-run this job alone; it publishes nothing.
+  dpm-component-public:
+    name: Check dpm Component Is Public
+    runs-on: ubuntu-latest
+    needs: [prepare, dpm-component]
+    if: needs.prepare.outputs.dry_run != 'true'
+    permissions:
+      contents: read
+    steps:
+      # @v7.0.0
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+
+      # @v2.0.5
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        name: Setup Deno
+        with:
+          deno-version: v2.9.3
+
+      - name: Pull the component anonymously
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          deno task dpm:component verify-public "ghcr.io/denex-io/denex-network-manager:$VERSION"

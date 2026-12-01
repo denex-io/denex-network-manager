@@ -1,0 +1,19 @@
+# dpm component manifest template for denex-network-manager (dnm).
+#
+# Adapted from canton-devkit's packaging/component.yaml.tmpl. scripts/dpm_component.ts replaces
+# @@BINARY_PATH@@ per platform (bin/dnm, or bin/dnm.exe on Windows: dpm stats the literal path and
+# does not append .exe) and writes the result as component.yaml in each platform directory. This
+# file is not valid YAML until then.
+#
+# It registers one command, `netman`. canton-devkit registers `localnet`, and a project that lists
+# two components defining the same command fails to assemble; `netman` is not a dpm built-in
+# either. dpm runs the binary with the command's exec-args followed by the user's arguments, from
+# the user's working directory, so `dpm netman start` runs `dnm start` there and finds the
+# project's localnet.yaml. No exec-args are needed.
+apiVersion: digitalasset.com/v1
+kind: Component
+spec:
+  commands:
+    - name: netman
+      path: @@BINARY_PATH@@
+      desc: "denex-network-manager (dnm): Canton LocalNets from one localnet.yaml"
