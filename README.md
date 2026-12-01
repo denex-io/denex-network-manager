@@ -55,6 +55,48 @@ Or run from source (requires Deno 2.0+ and a repo checkout):
 deno install --global --allow-all --config deno.json --name dnm src/cli/mod.ts
 ```
 
+### Install via dpm
+
+In a Daml project that uses DA's `dpm`, add dnm as a dpm component and run it as `dpm netman`.
+`dpm netman <command>` is `dnm <command>`. This needs dpm 1.0.14 or later (per DA's docs); verified
+on 1.0.22. Check yours with `dpm --version`.
+
+From the directory with your `daml.yaml`:
+
+```bash
+dpm add component oci://ghcr.io/denex-io/denex-network-manager:latest
+```
+
+Or list it under `components:` in `daml.yaml`, then run `dpm install`:
+
+```yaml
+components:
+  - oci://ghcr.io/denex-io/denex-network-manager:latest
+```
+
+To pin a release instead, use its version in place of `latest`, for example
+`oci://ghcr.io/denex-io/denex-network-manager:<version>`; versions are on the
+[releases page](https://github.com/denex-io/denex-network-manager/releases). Either way, dpm
+rewrites the line to the exact build it installed (`…:latest@sha256:… # <version>`), so the project
+keeps that build until you update.
+
+Then write a `localnet.yaml` and start a LocalNet:
+
+```bash
+dpm netman config -y
+dpm netman start
+```
+
+The command is `netman` rather than `localnet` so it can sit next to canton-devkit's `dpm localnet`
+in the same project. Its help text says `dnm`, because it is the same binary.
+
+To update, run `dpm add component` again with the new version (or `latest`). It replaces the
+existing entry and installs that build:
+
+```bash
+dpm add component oci://ghcr.io/denex-io/denex-network-manager:<new-version>
+```
+
 ### SDK
 
 The npm package contains the SDK only — use one of the CLI options above for `dnm`.

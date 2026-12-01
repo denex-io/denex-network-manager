@@ -8,6 +8,7 @@ description: Install the dnm CLI or the @denex/network-manager SDK, and what eac
 - Docker running locally. A LocalNet with the SV and 2 validators uses about 3.2 GB of Docker
   memory at idle, and more as you upload DARs (measured with 7.75 GB given to Docker).
 - Nothing else for the pre-compiled `dnm` binary, or Deno 2.0+ to run the CLI from source
+- dpm 1.0.14 or later (per DA's docs) for the [dpm component](#dpm-component); verified on 1.0.22
 - Deno 2.0+, Node.js 18+, or Bun for the SDK/API layer
 
 The CLI source is Deno-only because it uses Cliffy and `Deno.*` APIs. The SDK and low-level API use
@@ -67,6 +68,66 @@ Or run from source (requires Deno 2.0+ and a repo checkout):
 
 ```bash
 deno install --global --allow-all --config deno.json --name dnm src/cli/mod.ts
+```
+
+## dpm component
+
+In a Daml project that uses DA's `dpm`, add dnm as a dpm component and run it as `dpm netman`.
+`dpm netman <command>` runs `dnm <command>` from your project directory, so every command on the
+[CLI reference](/denex-network-manager/reference/cli/) works with `dpm netman` in front. This needs
+dpm 1.0.14 or later (per DA's docs) and was verified on dpm 1.0.22. Check your version:
+
+```bash
+dpm --version
+```
+
+From the directory that holds your `daml.yaml`, add the component. dpm downloads the binary for
+your platform and adds the entry to `daml.yaml`:
+
+```bash
+dpm add component oci://ghcr.io/denex-io/denex-network-manager:latest
+```
+
+To declare it by hand instead, list it under `components:` in `daml.yaml`:
+
+```yaml
+components:
+  - oci://ghcr.io/denex-io/denex-network-manager:latest
+```
+
+Then install the project's components:
+
+```bash
+dpm install
+```
+
+To pin a release rather than take the newest, put its version in place of `latest`, for example
+`oci://ghcr.io/denex-io/denex-network-manager:<version>`. Versions are listed on the
+[releases page](https://github.com/denex-io/denex-network-manager/releases). In both forms dpm
+rewrites the line to the exact build it installed, which keeps the project on that build until you
+update:
+
+```yaml
+components:
+  - oci://ghcr.io/denex-io/denex-network-manager:latest@sha256:<digest> # <version>
+```
+
+Write a `localnet.yaml` with every default and start a LocalNet:
+
+```bash
+dpm netman config -y
+dpm netman start
+```
+
+The command is `netman` rather than `localnet` so that it can sit next to canton-devkit's
+`dpm localnet` in the same project: dpm refuses a project in which two components define the same
+command. The help text says `dnm`, because it is the same binary.
+
+To update, run `dpm add component` again with the new version, or with `latest`. It replaces the
+existing entry and installs that build:
+
+```bash
+dpm add component oci://ghcr.io/denex-io/denex-network-manager:<new-version>
 ```
 
 ## SDK
