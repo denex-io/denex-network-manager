@@ -424,6 +424,21 @@ async function dpmVersion(): Promise<string> {
   }
 }
 
+/**
+ * What a successful `dpm publish component` did, from its stdout. dpm 1.0.22 exits 0 without
+ * pushing when the version's index already exists in the registry (pkg/publish/publish.go).
+ */
+export function publishOutcome(
+  output: string,
+  dryRun: boolean,
+): 'dry-run' | 'already-published' | 'pushed' {
+  if (dryRun) return 'dry-run';
+  if (output.includes("skipped pushing because component's index already exists in remote")) {
+    return 'already-published';
+  }
+  return 'pushed';
+}
+
 export interface PublishCommandOptions extends Omit<PublishOptions, 'componentDir'> {
   dist: string;
   /** Where to assemble. A temporary directory, removed afterwards, if not given. */
@@ -443,17 +458,33 @@ async function publish(opts: PublishCommandOptions): Promise<void> {
     await assemble({ dist: opts.dist, out: componentDir, version: opts.version, log: console.log });
 
     console.log(`dpm ${args.join(' ')}`);
-    // From the repository root, so --include-git-info reads this checkout's git state.
-    const status = await new Deno.Command('dpm', {
-      args,
-      cwd: ROOT,
-      stdout: 'inherit',
-      stderr: 'inherit',
-    })
-      .spawn().status;
+    // From the repository root, so --include-git-info reads this checkout's git state. stdout is
+    // passed through as it arrives and kept, to tell a push from a skip.
+    const child = new Deno.Command('dpm', { args, cwd: ROOT, stdout: 'piped', stderr: 'inherit' })
+      .spawn();
+    let output = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of child.stdout) {
+      await Deno.stdout.write(chunk);
+      output += decoder.decode(chunk, { stream: true });
+    }
+    const status = await child.status;
     if (!status.success) throw new Error(`dpm publish component failed (exit ${status.code})`);
     const ref = `${opts.registry}/${opts.name}:${opts.version}`;
-    console.log(opts.dryRun ? `dry run passed for ${ref}; nothing was pushed` : `published ${ref}`);
+    switch (publishOutcome(output, opts.dryRun)) {
+      case 'dry-run':
+        console.log(`dry run passed for ${ref}; nothing was pushed`);
+        break;
+      case 'already-published':
+        console.warn(
+          `${ref} was already published, so dpm pushed no new content; it still set any extra ` +
+            'tags to the existing version. A published version cannot be replaced: to change it, ' +
+            'publish a new version.',
+        );
+        break;
+      case 'pushed':
+        console.log(`published ${ref}`);
+    }
   } finally {
     if (scratch) await Deno.remove(scratch, { recursive: true });
   }

@@ -14,6 +14,7 @@ import {
   parseDpmVersion,
   parseRef,
   PLATFORMS,
+  publishOutcome,
   readTemplate,
   renderManifest,
   verifyPublic,
@@ -218,6 +219,21 @@ Deno.test('dpm publish args - refuses versions, registries and names dpm or OCI 
     assertThrows(() => buildPublishArgs({ ...BASE, name }), Error, 'name');
   }
   assertThrows(() => buildPublishArgs({ ...BASE, componentDir: '/tmp/a,b' }), Error, 'comma');
+});
+
+Deno.test('dpm publish outcome - tells an existing version apart from a push', () => {
+  // dpm 1.0.22 exits 0 without pushing when the version's index exists (pkg/publish/publish.go).
+  const skipped = [
+    'destination is localhost:5055/denex-network-manager',
+    "skipped pushing because component's index already exists in remote",
+    'pushing extra tags...',
+  ].join('\n');
+  assertEquals(publishOutcome(skipped, false), 'already-published');
+  assertEquals(
+    publishOutcome('successfully published index denex-network-manager/1.2.3', false),
+    'pushed',
+  );
+  assertEquals(publishOutcome('Skipping push due to --dry-run', true), 'dry-run');
 });
 
 // ── dpm version ──────────────────────────────────────────────────────────────
