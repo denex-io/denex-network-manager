@@ -67,17 +67,22 @@ is excluded from `deno fmt` and `deno lint`; read `agents/docs-site.md` before t
 
 Empty or historical directories exist in the repo. `src/canton-client/`, `src/discovery-server/`,
 `src/orchestrator/`, and `src/state/` may exist as empty or legacy stubs; ignore them unless
-populated. `docs/` now holds only `splice-version-support-plan.md`: which Splice releases are tested
-and why the default is what it is, how a release is selected, the upgrade policy, the preconditions
-for moving the default, and the release-bump checklist.
+populated. `docs/` holds `splice-version-support-plan.md`: which Splice releases are tested and why
+the default is what it is, how a release is selected, the upgrade policy, the preconditions for
+moving the default, and the release-bump checklist. It also holds `dpm-component-release.md`, the
+release checklist for the dpm component: the first ghcr push has to come from CI, and an org owner
+has to make the package public.
 
 The npm release pipeline lives in `scripts/build_npm.ts` (SDK-only npm package via `dnt`) and
 `.github/workflows/publish.yml` (tag-triggered; `deno compile` builds the five platform CLI
 binaries, `verify-binaries` installs each runnable one and checks `--version`, and the `integration`
 job — `.github/workflows/integration.yml`, the full suite on every tested Splice release — gates the
-publish). `ci.yml` runs the fast checks and `scripts/install-smoke.sh` (an `install.sh` run in a
-clean container) on every push. These are not covered by a dedicated `agents/*.md` file; read those
-files directly when doing release work.
+publish). After the npm publish, the `dpm-component` job runs `scripts/dpm_component.ts` to publish
+the same archives to ghcr.io as a dpm component (`dpm netman`), and `dpm-component-public` checks
+that it can be pulled anonymously; `test/unit/dpm_component_test.ts` keeps the script's platform
+table in step with the compile jobs. `ci.yml` runs the fast checks and `scripts/install-smoke.sh`
+(an `install.sh` run in a clean container) on every push. These are not covered by a dedicated
+`agents/*.md` file; read those files directly when doing release work.
 
 ## Subject-specific context
 

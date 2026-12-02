@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- The CLI as a dpm component:
+  `dpm add component
+  oci://ghcr.io/denex-io/denex-network-manager:latest` in a Daml project gives
+  `dpm netman`, which runs `dnm` with the same arguments. Needs dpm 1.0.14 or later (per DA's docs);
+  verified on 1.0.22. The command is `netman` so it can sit next to canton-devkit's `dpm localnet`.
+  Each release publishes the component for the same five platforms as the CLI binaries, from the
+  same archives, and checks that it can be pulled without credentials. `scripts/dpm_component.ts`
+  does the packaging, the same way locally and in `publish.yml`; `docs/dpm-component-release.md` has
+  the first-release steps.
+
 ## [0.1.0] — 2026-11-21
 
 ### Added
