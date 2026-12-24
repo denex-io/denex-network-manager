@@ -217,7 +217,7 @@ Keycloak is always started as part of the LocalNet.
 
 **Purpose**: Reverse proxy for web UIs.
 
-- **Image**: `nginx:1.27.0`
+- **Image**: `nginx:1.30.9`
 - **Role**: Routes requests to appropriate backend services based on hostname and port
 - **Routing**:
   - `sv.localhost:5080` → SV Web UI, and `/api/sv` → SV Admin API
@@ -890,7 +890,7 @@ For production deployments, refer to the official Canton Network documentation.
 | Component     | Default Image                                                                |
 | ------------- | ---------------------------------------------------------------------------- |
 | PostgreSQL    | `postgres:18`                                                                |
-| Nginx         | `nginx:1.27.0`                                                               |
+| Nginx         | `nginx:1.30.9`                                                               |
 | Canton        | `ghcr.io/digital-asset/decentralized-canton-sync/docker/canton:0.9.4`        |
 | Splice        | `ghcr.io/digital-asset/decentralized-canton-sync/docker/splice-app:0.9.4`    |
 | Wallet Web UI | `ghcr.io/digital-asset/decentralized-canton-sync/docker/wallet-web-ui:0.9.4` |
