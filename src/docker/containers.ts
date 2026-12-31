@@ -93,7 +93,7 @@ export function buildSpliceImages(version: string): Partial<ContainerImages> {
 
 export const DEFAULT_IMAGES: ContainerImages = {
   postgres: 'postgres:18',
-  nginx: 'nginx:1.27.0',
+  nginx: 'nginx:1.30.9',
   canton: spliceImage('canton'),
   splice: spliceImage('splice-app'),
   walletWebUi: spliceImage('wallet-web-ui'),

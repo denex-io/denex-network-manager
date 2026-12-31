@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Changed
+
+- LocalNet's nginx proxy runs `nginx:1.30.9` (was `nginx:1.27.0`), which has the fixes for the
+  HTTP/2 vulnerabilities disclosed in November 2026. An existing instance keeps its 1.27.0 container
+  until you destroy it and start it again: a complete one resumes with a warning, and one that still
+  has that container but is missing others is refused with `InstanceMismatchError`.
+
 ## [0.1.0] — 2026-11-21
 
 ### Added
